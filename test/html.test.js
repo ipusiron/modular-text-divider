@@ -7,6 +7,52 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
 
+test('a delayed file cannot overwrite a later import, clear, manual edit or sample', () => {
+  const readers = [];
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, { value: '', replaceChildren() {}, addEventListener(name, fn) { this[name] = fn; } });
+    return elements.get(id);
+  };
+  const context = {
+    document: {
+      getElementById: get, querySelector: get, documentElement: { dataset: {} }, body: { children: [] }, addEventListener() {}
+    },
+    location: new URL('https://example.org/'), DividerCore: require('../js/divider-core.js'),
+    i18n: { assign(el, key) { el.textContent = key; } },
+    FileReader: class { readAsText() { readers.push(this); } }
+  };
+  require('node:vm').runInNewContext(app, context);
+  const input = get('input-text');
+  const file = { name: 'test.txt', type: 'text/plain', size: 3 };
+  const select = () => get('file-input').change({ target: { files: [file] } });
+  const complete = (index, result) => readers[index].onload({ target: { result } });
+  select();
+  select();
+  complete(1, 'NEW');
+  complete(0, 'OLD');
+  assert.equal(input.value, 'NEW');
+  assert.equal(get('processed-text').value, 'NEW');
+  select();
+  get('clear-button').click();
+  complete(2, 'STALE');
+  assert.equal(input.value, '');
+  select();
+  input.value = 'EDIT';
+  input.input();
+  complete(3, 'LATE');
+  assert.equal(input.value, 'EDIT');
+  select();
+  get('load-sample').click();
+  const sample = input.value;
+  complete(4, 'LATE');
+  assert.equal(input.value, sample);
+  select();
+  context.readFile({ ...file, size: 1048577 });
+  readers[5].onerror();
+  assert.equal(get('file-error').textContent, 'fileSize');
+});
+
 test('checkbox visuals are compact while their labels retain touch targets', () => {
   const css = fs.readFileSync(path.join(root, 'style.css'), 'utf8');
   const checkbox = css.match(/\ninput\[type="checkbox"\]\s*\{([^}]+)\}/g).at(-1);
