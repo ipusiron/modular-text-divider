@@ -3,6 +3,13 @@
 let lastSplitResult = null;
 const state = { raw: '', options: {}, n: '3', result: null };
 const solveState = { shifts: [], hints: new Set() };
+let pendingReader = null;
+
+// Only the latest file may replace the input. Settings can change while it loads.
+function supersedeFile() {
+  pendingReader = null;
+  i18n.assign(document.getElementById('file-error'), '');
+}
 
 function invalidateResult() {
   state.raw = inputText.value;
@@ -78,6 +85,7 @@ splitSlider.addEventListener("input", () => {
 
 // サンプル文読み込み
 function loadSample() {
+  supersedeFile();
   inputText.value = "LXFOPVEFRNHRLXFOPVEFRNHR";
   updateProcessedText();
 }
@@ -90,6 +98,7 @@ sampleSelect.addEventListener('change', () => { sampleLoad.disabled = !sampleSel
 sampleLoad.addEventListener('click', () => {
   const sample = DividerSamples.find(item => item.id === sampleSelect.value);
   if (!sample) return;
+  supersedeFile();
   inputText.value = sample.text;
   ['uppercase', 'alpha-only', 'remove-spaces'].forEach(id => { document.getElementById(id).checked = true; });
   splitCount.value = splitSlider.value = String(sample.n);
@@ -107,8 +116,8 @@ fileInput.addEventListener("change", (e) => {
 
 function readFile(file) {
   if (!file) return;
+  supersedeFile();
   const error = document.getElementById('file-error');
-  i18n.assign(error, '');
   if (!(file.name.toLowerCase().endsWith('.txt') || file.type.startsWith('text/'))) {
     i18n.assign(error, 'fileType');
     return;
@@ -118,12 +127,19 @@ function readFile(file) {
     return;
   }
   const reader = new FileReader();
+  pendingReader = reader;
   reader.onload = (e) => {
+    if (pendingReader !== reader) return;
+    pendingReader = null;
     inputText.value = e.target.result;
     updateProcessedText();
   };
-  reader.onerror = () => { i18n.assign(error, 'fileRead'); };
-  reader.readAsText(file);
+  reader.onerror = () => {
+    if (pendingReader !== reader) return;
+    pendingReader = null;
+    i18n.assign(error, 'fileRead');
+  };
+  try { reader.readAsText(file); } catch { reader.onerror(); }
 }
 
 // ドラッグ＆ドロップ対応
@@ -177,11 +193,15 @@ function updateProcessedText() {
   document.getElementById(id).addEventListener("change", updateProcessedText);
 });
 
-inputText.addEventListener("input", updateProcessedText);
+inputText.addEventListener("input", () => {
+  supersedeFile();
+  updateProcessedText();
+});
 
 // クリアボタン
 const clearBtn = document.getElementById("clear-button");
 clearBtn.addEventListener("click", () => {
+  supersedeFile();
   inputText.value = "";
   processedText.value = "";
   outputArea.replaceChildren();
@@ -264,6 +284,7 @@ function renderColumnOutputs(columns) {
 }
 
 function performSplit() {
+  pendingReader = null;
   const clean = processedText.value;
   
   // バリデーションチェック
